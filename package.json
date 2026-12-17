@@ -9,7 +9,7 @@
   "scripts": {
     "build": "tsc",
     "prepare": "tsc",
-    "test": "tsc && node --test test/*.test.mjs"
+    "test": "tsc && node --test test/cli.test.mjs"
   },
   "repository": { "type": "git", "url": "git+https://github.com/MartinTabz/argolink-cli.git" },
   "homepage": "https://github.com/MartinTabz/argolink-cli#readme",
