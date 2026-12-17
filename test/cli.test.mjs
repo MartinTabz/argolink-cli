@@ -185,10 +185,11 @@ test("after a restart, a running video is picked up even if its process number w
     request: { kind: "video", model: "gemini-omni-1.2-flash", endpoint: "/v1/videos", body: { duration: 5 } },
     folder: dir, name: "after-restart", files: [],
   };
-  writeFileSync(join(home, "jobs", `${job.id}.json`), JSON.stringify(job));
+  writeFileSync(join(home, "jobs", `${job.id}.json`), JSON.stringify({ ...job, worker: 1 }));
+  // Its heartbeat stopped an hour ago.
   const old = new Date(Date.now() - 3600_000);
-  writeFileSync(join(home, "jobs", `${job.id}.alive`), "");
-  utimesSync(join(home, "jobs", `${job.id}.alive`), old, old);
+  writeFileSync(join(home, "jobs", `${job.id}.worker-1`), "");
+  utimesSync(join(home, "jobs", `${job.id}.worker-1`), old, old);
   handler = ({ send }) => send(200, { status: "done", video: { url: `${base}/files/v.mp4` } });
   const { code, out } = await run(["wait", job.id, "--wait", "30", "--json"]);
   assert.equal(code, 0, out);
@@ -205,6 +206,48 @@ test("a live worker with a fresh heartbeat is left alone", async () => {
   assert.equal((await run(["wait", started.job, "--wait", "12"])).code, 5);
   assert.equal(JSON.parse(readFileSync(file)).pid, pid);
   process.kill(pid, "SIGKILL");
+});
+
+test("workers started at the same moment: one does the job, the others leave it", async () => {
+  // As when two `argolink wait` commands both find the worker dead and each start a new one.
+  handler = async ({ send }) => {
+    await sleep(300);
+    send(200, { data: [{ url: `${base}/files/a.jpg` }] });
+  };
+  mkdirSync(join(home, "jobs"), { recursive: true });
+  const id = "image-0a1b2c3d";
+  const job = {
+    id, status: "starting", created: new Date().toISOString(), files: [], folder: join(dir, "out"), name: "race",
+    request: { kind: "image", model: "nano-banana-3", endpoint: "/v1/images/generations", body: { model: "nano-banana-3", prompt: "x", n: 1 }, estimate: 0.02 },
+  };
+  mkdirSync(job.folder);
+  writeFileSync(join(home, "jobs", `${id}.json`), JSON.stringify(job));
+  const workers = Array.from({ length: 6 }, () => new Promise((resolve) => start(["__work", id]).on("close", resolve)));
+  await Promise.all(workers);
+  const { code, out } = await run(["wait", id, "--json"]);
+  assert.equal(code, 0, out);
+  assert.equal(posts.length, 1);
+  assert.deepEqual(readdirSync(job.folder), ["race.jpg"]);
+  assert.deepEqual(readdirSync(join(home, "jobs")).filter((name) => name.includes(".worker-")), []);
+});
+
+test("a worker that froze, as in sleep, leaves the job to the one that replaced it", { skip: process.platform === "win32" && "no SIGSTOP" }, async () => {
+  let done = false;
+  handler = ({ path, send }) => (path === "/v1/videos" ? send(200, { request_id: "r1" }) : send(200, done ? { status: "done", video: { url: `${base}/files/v.mp4` } } : { status: "pending" }));
+  const started = JSON.parse((await run(["video", "frozen", "--wait", "1", "--json"])).out);
+  const file = join(home, "jobs", `${started.job}.json`);
+  const frozen = JSON.parse(readFileSync(file)).pid;
+  process.kill(frozen, "SIGSTOP");
+  const waiting = run(["wait", started.job, "--wait", "60", "--json"]);
+  // Its heartbeat stops, so `wait` starts another worker.
+  while (JSON.parse(readFileSync(file)).pid === frozen) await sleep(200);
+  process.kill(frozen, "SIGCONT");
+  await sleep(3000);
+  done = true;
+  const { code, out } = await waiting;
+  assert.equal(code, 0, out);
+  assert.throws(() => process.kill(frozen, 0), "the frozen worker has stopped");
+  assert.deepEqual(readdirSync(join(dir, "argolink-output")), ["frozen.mp4"]);
 });
 
 test("paid requests are not repeated after a lost connection or gateway error", async () => {

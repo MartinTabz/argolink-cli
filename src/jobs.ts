@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { closeSync, createWriteStream, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { closeSync, createWriteStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync } from "node:fs";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -21,6 +21,8 @@ export interface Job {
   status: "starting" | "submitting" | "running" | "downloading" | "done" | "failed" | "uncertain";
   created: string;
   pid?: number;
+  /** The worker's turn: see claim(). */
+  worker?: number;
   request: Request;
   /** Where to save: a folder and a name without extension, or with the one the user asked for. */
   folder: string;
@@ -37,33 +39,52 @@ const folder = () => join(home(), "jobs");
 const fileOf = (id: string) => join(folder(), `${id}.json`);
 
 /**
- * A process number alone does not prove the worker is alive: after a restart it may belong to
- * another program. So the worker also touches a heartbeat file every two seconds.
+ * Workers take a job in numbered turns. Turn N is the file <id>.worker-N, created with "wx", so only
+ * one process can ever hold a turn, even when two `wait` commands start a worker at the same moment.
+ * The holder touches its file every two seconds: a process number alone does not prove a worker is
+ * alive, since after a restart it may belong to another program.
  */
-const heartbeatOf = (id: string) => join(folder(), `${id}.alive`);
+const turnOf = (id: string, turn: number) => join(folder(), `${id}.worker-${turn}`);
 const BEAT = 2000;
 const STALE = 10_000;
-const lastBeat = (id: string) => statSync(heartbeatOf(id), { throwIfNoEntry: false })?.mtimeMs ?? 0;
-const beating = (id: string) => Date.now() - lastBeat(id) < STALE;
+const lastBeat = (job: Job) => (job.worker ? statSync(turnOf(job.id, job.worker), { throwIfNoEntry: false })?.mtimeMs ?? 0 : 0);
+const fresh = (mtime: number) => Date.now() - mtime < STALE;
+const beating = (job: Job) => fresh(lastBeat(job));
 
-function startHeartbeat(id: string): void {
-  const file = heartbeatOf(id);
-  const beat = () => {
+/** Takes the next free turn, or returns undefined while a live worker holds the job. */
+function claim(job: Job): number | undefined {
+  if (job.worker && beating(job) && isAlive(job.pid)) return undefined;
+  for (let turn = (job.worker ?? 0) + 1; ; turn++) {
+    try {
+      closeSync(openSync(turnOf(job.id, turn), "wx"));
+      return turn;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      // Another worker took this turn. If it still beats, it has the job; if not, it died early.
+      if (fresh(statSync(turnOf(job.id, turn), { throwIfNoEntry: false })?.mtimeMs ?? 0)) return undefined;
+    }
+  }
+}
+
+function startHeartbeat(id: string, turn: number): void {
+  setInterval(() => {
+    // A newer turn means this worker was given up for dead, as after a long sleep: leave the job to it.
+    if (existsSync(turnOf(id, turn + 1))) process.exit(0);
     try {
       const now = new Date();
-      utimesSync(file, now, now);
-    } catch {
-      writeFileSync(file, "");
-    }
-  };
-  beat();
-  setInterval(() => {
-    try {
-      beat();
+      utimesSync(turnOf(id, turn), now, now);
     } catch {
       // A missed beat only makes the worker look slower.
     }
   }, BEAT).unref();
+}
+
+function endTurns(id: string): void {
+  try {
+    for (const name of readdirSync(folder())) if (name.startsWith(`${id}.worker-`)) rmSync(join(folder(), name), { force: true });
+  } catch {
+    // Nothing to clean up.
+  }
 }
 const save = (job: Job) => writePrivate(fileOf(job.id), job);
 export const isFinished = (job: Job) => job.status === "done" || job.status === "failed" || job.status === "uncertain";
@@ -139,11 +160,11 @@ export async function follow(id: string, seconds: number, onChange?: (job: Job) 
       dead = Date.now() - Math.max(launched, Date.parse(job.created)) > 10_000;
     } else if (!isAlive(job.pid)) {
       dead = true;
-    } else if (!beating(id)) {
+    } else if (!beating(job)) {
       // Its process number is in use, but the heartbeat stopped. Right after the computer wakes
       // from sleep a live worker beats again within two seconds, so watch the beat for a while
       // before giving up on it.
-      const beat = lastBeat(id);
+      const beat = lastBeat(job);
       if (stale?.beat !== beat) stale = { beat, since: Date.now() };
       dead = Date.now() - stale.since > 3 * BEAT;
     } else {
@@ -171,16 +192,22 @@ function finish(job: Job, error?: unknown): Job {
     job.status = "done";
   }
   save(job);
-  rmSync(heartbeatOf(job.id), { force: true });
+  endTurns(job.id);
   return job;
 }
 
 /** The background process. */
 export async function work(id: string): Promise<void> {
+  const seen = getJob(id);
+  if (isFinished(seen)) return;
+  const turn = claim(seen);
+  if (!turn) return;
+  startHeartbeat(id, turn);
+  // Read it again: the worker before this one may have got further before it stopped.
   const job = getJob(id);
-  if (isFinished(job) || (job.pid && job.pid !== process.pid && isAlive(job.pid) && beating(id))) return;
-  startHeartbeat(id);
+  if (isFinished(job)) return endTurns(id);
   job.pid = process.pid;
+  job.worker = turn;
   save(job);
   try {
     if (job.status === "starting") await submit(job);
