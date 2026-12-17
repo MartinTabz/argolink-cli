@@ -1,0 +1,5 @@
+node_modules/
+dist/
+argolink-output/
+.DS_Store
+*.tgz

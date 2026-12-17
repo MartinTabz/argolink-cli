@@ -1,0 +1,21 @@
+{
+  "name": "argolink-cli",
+  "version": "0.1.0",
+  "description": "Unofficial ArgoLink CLI. Let your AI assistant make images, videos and audio.",
+  "type": "module",
+  "bin": { "argolink": "dist/cli.js" },
+  "files": ["dist", "skills"],
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build": "tsc",
+    "prepare": "tsc",
+    "test": "tsc && node --test test/*.test.mjs"
+  },
+  "repository": { "type": "git", "url": "git+https://github.com/MartinTabz/argolink-cli.git" },
+  "homepage": "https://github.com/MartinTabz/argolink-cli#readme",
+  "bugs": "https://github.com/MartinTabz/argolink-cli/issues",
+  "keywords": ["argolink", "cli", "ai", "image-generation", "video-generation", "text-to-speech", "claude-code", "codex", "agent-skills"],
+  "author": "Martin Šíl",
+  "license": "MIT",
+  "devDependencies": { "@types/node": "^26.6.12", "typescript": "^7.0.2" }
+}
