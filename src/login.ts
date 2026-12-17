@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -61,10 +61,21 @@ async function readBody(request: IncomingMessage): Promise<string> {
   return body;
 }
 
+const asset = (name: string) => readFileSync(new URL(`../assets/${name}`, import.meta.url));
+
+function explain(error: unknown): string {
+  if (!(error instanceof CliError)) return "Something went wrong. Please try again.";
+  if (error.message.startsWith("ArgoLink refused")) return `${error.message.replace(/\.$/, "")}. Copy the whole key again, or create a new one.`;
+  return error.message;
+}
+
 /** The background process that serves the page. */
 export function serveLogin(): void {
   const path = `/${randomBytes(16).toString("hex")}`;
   const nonce = randomBytes(16).toString("base64");
+  const values: Record<string, string> = { path, nonce, keysUrl: KEYS_URL, walletUrl: WALLET_URL };
+  const page = asset("login.html").toString().replace(/\{\{(\w+)\}\}/g, (_, name: string) => values[name]!);
+  const fonts = new Map(["manrope", "plus-jakarta-sans"].map((name) => [`${path}/${name}.woff2`, asset(`fonts/${name}.woff2`)]));
   const server = createServer(async (request, response) => {
     const { port } = server.address() as { port: number };
     const origin = `http://127.0.0.1:${port}`;
@@ -72,11 +83,14 @@ export function serveLogin(): void {
       "cache-control": "no-store",
       "referrer-policy": "no-referrer",
       "x-content-type-options": "nosniff",
-      "content-security-policy": `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
+      "content-security-policy": `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
     };
-    const reply = (status: number, type: string, body: string) => response.writeHead(status, { ...headers, "content-type": type }).end(body);
-    if (request.headers.host !== `127.0.0.1:${port}` || request.url !== path) return reply(404, "text/plain", "Not found");
-    if (request.method === "GET") return reply(200, "text/html; charset=utf-8", page(nonce));
+    const reply = (status: number, type: string, body: string | Buffer) => response.writeHead(status, { ...headers, "content-type": type }).end(body);
+    if (request.headers.host !== `127.0.0.1:${port}`) return reply(404, "text/plain", "Not found");
+    const font = fonts.get(request.url ?? "");
+    if (font && request.method === "GET") return reply(200, "font/woff2", font);
+    if (request.url !== path) return reply(404, "text/plain", "Not found");
+    if (request.method === "GET") return reply(200, "text/html; charset=utf-8", page);
     if (request.method !== "POST" || request.headers.origin !== origin) return reply(403, "text/plain", "Forbidden");
     try {
       const key = String(JSON.parse(await readBody(request)).key ?? "").trim();
@@ -86,8 +100,7 @@ export function serveLogin(): void {
       reply(200, "application/json", JSON.stringify({ available: balance.available }));
       setTimeout(stop, 1500);
     } catch (error) {
-      const message = error instanceof CliError ? error.message : "Something went wrong. Please try again.";
-      reply(400, "application/json", JSON.stringify({ error: message }));
+      reply(400, "application/json", JSON.stringify({ error: explain(error) }));
     }
   });
   const stop = () => {
@@ -100,74 +113,3 @@ export function serveLogin(): void {
   });
   setTimeout(stop, LIFETIME);
 }
-
-const page = (nonce: string) => `<!doctype html>
-<html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Connect ArgoLink</title>
-<style nonce="${nonce}">
-  :root { color-scheme: light dark; --bg: #f4f5f7; --card: #fff; --text: #16181d; --muted: #5b616e; --line: #d5d9e0; --accent: #2456d6; --on: #fff; --bad: #b42318; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #121419; --card: #1b1e25; --text: #eceef2; --muted: #a2a9b6; --line: #3a3f4b; --accent: #8fb0ff; --on: #10131a; --bad: #ff9b90; } }
-  * { box-sizing: border-box; }
-  body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--bg); color: var(--text); font: 17px/1.5 system-ui, sans-serif; }
-  main { width: 100%; max-width: 480px; padding: 32px; background: var(--card); border-radius: 12px; }
-  h1 { margin: 0 0 20px; font-size: 26px; line-height: 1.2; }
-  ol { margin: 0 0 24px; padding-left: 22px; } li { margin-bottom: 8px; }
-  a { color: var(--accent); }
-  label { display: block; margin-bottom: 6px; font-weight: 600; }
-  input { width: 100%; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: inherit; font: inherit; }
-  button { width: 100%; margin-top: 12px; padding: 13px; border: 0; border-radius: 8px; background: var(--accent); color: var(--on); font: inherit; font-weight: 600; cursor: pointer; }
-  button:disabled { opacity: .6; cursor: default; }
-  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-  #error { margin: 12px 0 0; color: var(--bad); } #error:empty { display: none; }
-  small { display: block; margin-top: 20px; color: var(--muted); font-size: 14px; }
-</style>
-<main>
-  <div id="form-view">
-    <h1>Connect ArgoLink</h1>
-    <ol>
-      <li><a href="${KEYS_URL}" target="_blank" rel="noreferrer">Open your ArgoLink keys</a> and sign in.</li>
-      <li>Create a key. Set a <b>quota</b>, such as $5, so your AI can never spend more than that.</li>
-      <li>Copy the key and paste it here.</li>
-    </ol>
-    <form>
-      <label for="key">API key</label>
-      <input id="key" type="password" autocomplete="off" spellcheck="false" required autofocus>
-      <button>Connect</button>
-      <p id="error" role="alert"></p>
-    </form>
-    <small>The key is saved on this computer only and sent only to ArgoLink. This is an unofficial tool, not made by ArgoLink.</small>
-  </div>
-  <div id="done-view" hidden>
-    <h1 id="done" tabindex="-1">You're connected</h1>
-    <p id="balance"></p>
-    <p id="topup" hidden><a href="${WALLET_URL}" target="_blank" rel="noreferrer">Add money to your ArgoLink wallet</a> before you start.</p>
-    <p>Close this page and go back to your AI assistant.</p>
-  </div>
-</main>
-<script nonce="${nonce}">
-  const $ = (id) => document.getElementById(id);
-  document.querySelector("form").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const button = document.querySelector("button");
-    $("error").textContent = "";
-    button.disabled = true;
-    button.textContent = "Checking…";
-    try {
-      const response = await fetch(location.pathname, { method: "POST", body: JSON.stringify({ key: $("key").value }) });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error);
-      $("balance").textContent = "Your balance is $" + result.available.toFixed(2) + ".";
-      $("topup").hidden = result.available > 0;
-      $("form-view").hidden = true;
-      $("done-view").hidden = false;
-      $("done").focus();
-    } catch (error) {
-      $("error").textContent = error instanceof TypeError ? "This page has expired. Ask your AI to log in again." : error.message;
-      button.disabled = false;
-      button.textContent = "Connect";
-    }
-  });
-</script>
-</html>`;

@@ -8,7 +8,7 @@ People who are not technical use this through an AI assistant. They should only 
 
 ## Decisions
 
-**Login is a local web page.** It is served from `127.0.0.1`, so the key never goes through the AI chat. The page has a random address and checks the request's host and origin. It closes after use or after 15 minutes.
+**Login is a local web page.** It is served from `127.0.0.1`, so the key never goes through the AI chat. The page has a random address and checks the request's host and origin. It closes after use or after 15 minutes. The page is `assets/login.html`. It uses the Manrope and Plus Jakarta Sans fonts (SIL Open Font License), which ship with the package, so it loads nothing from the internet.
 
 **No model has to be chosen.** The defaults are cheap. The user or the assistant can name another model, or change the defaults with `argolink default`.
 

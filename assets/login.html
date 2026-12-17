@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex">
+<title>Connect ArgoLink</title>
+<style nonce="{{nonce}}">
+@font-face { font-family: "Manrope"; src: url("{{path}}/manrope.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
+@font-face { font-family: "Plus Jakarta Sans"; src: url("{{path}}/plus-jakarta-sans.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
+
+:root {
+  color-scheme: light dark;
+  --surface: #fffdf8; --field: #ffffff; --seam: #d9d3f8;
+  --ink: #17151d; --ink-soft: #3f3b48; --muted: #716d79;
+  --accent: #5b47d6; --accent-hover: #4935c2; --accent-soft: #f0edff; --accent-text: #5b47d6;
+  --bad: #b33d30;
+  --there: #5b47d6; --there-ink: #ffffff; --there-soft: #f0edff; --there-btn-ink: #4935c2;
+  --lime: #c6fa4b;
+  --gap: 10px;
+  --tab: 24px;
+  /* One spacing scale: inside a group, between lines, between groups. */
+  --s1: 12px; --s2: 16px; --s3: 28px;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: #18171f; --field: #0f0e14; --seam: #332c5e;
+    --ink: #eceaf3; --ink-soft: #c6c2d1; --muted: #9b96a8;
+    --accent: #6d5cf0; --accent-hover: #5443d6; --accent-soft: #272243; --accent-text: #a99dff;
+    --bad: #ff8e7e;
+    --there: #5443d6;
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+::selection { background: var(--accent); color: #ffffff; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--surface); color: var(--ink);
+  font: 450 1.0625rem/1.5 "Plus Jakarta Sans", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+h1, h2, p, ol { margin: 0; padding: 0; }
+p, li { text-wrap: pretty; }
+.lead { text-wrap: balance; }
+h1, h2 {
+  font: 750 clamp(1.875rem, 3.4vw, 2.75rem)/1.1 "Manrope", system-ui, sans-serif;
+  letter-spacing: -.03em; text-wrap: balance;
+}
+h2:focus { outline: none; }
+svg { display: block; flex: none; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* Two halves. One tab on the left half fits one slot in the right half. */
+.stage {
+  display: grid; grid-template-rows: auto 1fr; gap: var(--gap);
+  min-height: 100vh; min-height: 100dvh; background: var(--seam); overflow: hidden; overflow: clip;
+}
+.half { position: relative; display: grid; align-content: center; justify-items: center; padding: 40px 24px; }
+.half > div { width: 100%; max-width: 420px; }
+.there { z-index: 1; background: var(--there); color: var(--there-ink); }
+.here { align-content: start; padding-top: 64px; background: var(--surface); transition: transform 600ms var(--ease); }
+/* Covers the strip that opens behind the right half when it moves. */
+.here::after { content: ""; position: absolute; inset: 100% 0 auto; height: var(--gap); background: inherit; }
+.tab { position: absolute; left: 50%; top: 100%; width: 96px; height: var(--tab); margin-left: -48px; fill: var(--there); pointer-events: none; }
+.here .tab { top: 0; fill: var(--seam); }
+.tab .down { display: block; }
+.tab .right { display: none; }
+
+[data-state="checking"] .here { transform: translateY(calc(var(--gap) / -2)); }
+[data-state^="done"] .here { transform: translateY(calc(var(--gap) * -1)); }
+
+.lead { margin-top: var(--s2); }
+.there .lead { color: var(--there-soft); }
+.here .lead { color: var(--ink-soft); }
+.note {
+  display: flex; align-items: center; gap: 8px; margin-top: var(--s2); padding: 10px 12px; border-radius: 10px;
+  background: #ffdcae; color: #6b3200; font-size: .875rem; font-weight: 600; line-height: 1.4;
+}
+.steps { display: grid; gap: 16px; line-height: 1.4; margin-top: var(--s3); list-style: none; counter-reset: step; }
+.steps li { display: grid; grid-template-columns: 24px 1fr; column-gap: 12px; counter-increment: step; }
+.steps li::before {
+  content: counter(step); display: grid; place-items: center; width: 24px; height: 24px; padding-bottom: 1px; border-radius: 50%;
+  background: var(--lime); color: #17151d; font-size: .8125rem; font-weight: 800; line-height: 1;
+}
+.link { color: inherit; font-weight: 700; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 2px; border-radius: 2px; transition: color 160ms ease-out; }
+.link:hover { color: var(--lime); }
+
+/* Buttons and field */
+.btn {
+  display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 56px; padding: 12px 20px;
+  border: 0; border-radius: 12px; font: 700 1.0625rem/1.2 "Plus Jakarta Sans", system-ui, sans-serif; text-decoration: none;
+  cursor: pointer; touch-action: manipulation; transition: background-color 160ms ease-out;
+}
+.there .btn { margin-top: var(--s3); background: #ffffff; color: var(--there-btn-ink); }
+.there .btn:hover { background: var(--there-soft); }
+.here .btn { margin-top: var(--s2); background: var(--accent); color: #ffffff; }
+.here .btn:hover, .here .btn[aria-disabled="true"] { background: var(--accent-hover); }
+.btn:active { transform: translateY(1px); }
+.btn[aria-disabled="true"] { cursor: progress; transform: none; }
+form { margin-top: var(--s3); }
+.field { position: relative; }
+.field input {
+  width: 100%; height: 56px; padding: 0 84px 0 16px; border: 1.5px solid var(--muted); border-radius: 12px;
+  background: var(--field); color: var(--ink); caret-color: var(--accent-text);
+  font: 600 1.0625rem/1.2 "Plus Jakarta Sans", system-ui, sans-serif; transition: border-color 160ms ease-out;
+}
+.field input:hover { border-color: var(--ink-soft); }
+.field input:focus { outline: 2px solid var(--accent-text); outline-offset: -1px; border-color: var(--accent-text); }
+.field input[aria-invalid="true"] { border-color: var(--bad); outline-color: var(--bad); }
+.field input[readonly] { color: var(--muted); }
+.peek {
+  position: absolute; right: 6px; top: 6px; height: 44px; min-width: 60px; padding: 0 12px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--accent-text); font: 700 .875rem/1 "Plus Jakarta Sans", system-ui, sans-serif; cursor: pointer;
+}
+.peek:hover { background: var(--accent-soft); }
+.field input:placeholder-shown ~ .peek, .field input[readonly] ~ .peek { display: none; }
+.error { display: flex; gap: 8px; margin-top: var(--s1); color: var(--bad); font-weight: 600; }
+.error svg { margin-top: 3px; }
+.spin { display: none; animation: turn 800ms linear infinite; }
+[data-state="checking"] .spin { display: block; }
+@keyframes turn { to { transform: rotate(360deg); } }
+.say { margin-top: var(--s2); font-weight: 700; }
+
+a:focus-visible, button:focus-visible { outline: 3px solid var(--accent-text); outline-offset: 3px; }
+.there a:focus-visible { outline-color: #ffffff; }
+
+@media (min-width: 900px) {
+  .stage { --s2: 20px; --s3: 40px; grid-template: 1fr auto 1fr / 1fr 1fr; gap: 0 var(--gap); }
+  .here .btn { margin-top: 16px; }
+  /* Both contents share the middle row, so the headings stay level. */
+  .half { grid-row: 1 / -1; grid-template-rows: subgrid; align-content: normal; padding: 48px clamp(48px, 5vw, 80px); }
+  .half > div { grid-row: 2; }
+  .there { justify-items: end; padding-right: clamp(64px, 8vw, 128px); }
+  .here { justify-items: start; padding-left: clamp(64px, 8vw, 128px); }
+  .here::after { inset: 0 auto 0 100%; width: var(--gap); height: auto; }
+  .tab { left: 100%; top: 50%; width: var(--tab); height: 96px; margin: -48px 0 0; }
+  .here .tab { left: 0; top: 50%; }
+  .tab .down { display: none; }
+  .tab .right { display: block; }
+  [data-state="checking"] .here { transform: translateX(calc(var(--gap) / -2)); }
+  [data-state^="done"] .here { transform: translateX(calc(var(--gap) * -1)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; }
+  .spin { animation: none; }
+}
+@media (forced-colors: active) {
+  .btn { border: 1px solid; }
+}
+</style>
+</head>
+<body>
+<main class="stage" id="stage" data-state="form">
+
+  <section class="half there" aria-labelledby="title">
+    <svg class="tab" aria-hidden="true">
+      <path class="right" d="M-1 0 20.5 14.3Q24 16.7 24 21V75Q24 79.3 20.5 81.7L-1 96Z"/>
+      <path class="down" d="M0-1 14.3 20.5Q16.7 24 21 24H75Q79.3 24 81.7 20.5L96-1Z"/>
+    </svg>
+    <div>
+      <h1 id="title">Connect ArgoLink</h1>
+      <p class="lead" id="lead">Your AI needs a key to make images, video and audio with your account.</p>
+      <p class="note" data-show="form checking error">
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="8"/><path d="M10 6v4.5M10 13.8v.1"/></svg>
+        Free, unofficial tool. Not made by ArgoLink.
+      </p>
+      <div data-show="form checking error">
+        <ol class="steps" role="list">
+          <li><span>Sign in and <a class="link" id="keys" href="{{keysUrl}}" target="_blank" rel="noopener noreferrer">open the keys page<span class="sr"> (opens in a new tab)</span></a>.</span></li>
+          <li>Create a key with a quota, such as $5. Your AI can’t spend more than that.</li>
+          <li>Copy the key and come back here.</li>
+        </ol>
+      </div>
+      <a class="btn" data-show="done-empty" hidden href="{{walletUrl}}" target="_blank" rel="noopener noreferrer">Add money
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h8v8M13 3 3 13"/></svg><span class="sr">(opens in a new tab)</span></a>
+    </div>
+  </section>
+
+  <section class="half here" aria-label="On this computer">
+    <svg class="tab" aria-hidden="true">
+      <path class="right" d="M-1 0 20.5 14.3Q24 16.7 24 21V75Q24 79.3 20.5 81.7L-1 96Z"/>
+      <path class="down" d="M0-1 14.3 20.5Q16.7 24 21 24H75Q79.3 24 81.7 20.5L96-1Z"/>
+    </svg>
+    <div>
+      <div data-show="form checking error">
+        <h2><label for="key">Paste your key</label></h2>
+        <p class="lead" id="promise">It is saved only on this computer and sent only to ArgoLink.</p>
+        <form id="form" method="post" novalidate>
+          <div class="field">
+            <input id="key" name="key" type="password" placeholder=" " autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" required aria-describedby="promise">
+            <button class="peek" id="peek" type="button" aria-controls="key" aria-label="Show key">Show</button>
+          </div>
+          <p class="error" id="error" role="alert" hidden>
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="8"/><path d="M10 6v4.5M10 13.8v.1"/></svg>
+            <span id="error-text"></span>
+          </p>
+          <button class="btn" type="submit" id="submit">
+            <svg class="spin" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M10 2a8 8 0 1 1-8 8"/></svg>
+            <span id="submit-text">Connect</span>
+          </button>
+        </form>
+      </div>
+
+      <div data-show="done" hidden>
+        <h2 tabindex="-1">You’re connected</h2>
+        <p class="lead">Close this page and go back to your AI. Try asking:</p>
+        <p class="say">“Make an image of a fox in the snow.”</p>
+      </div>
+      <div data-show="done-empty" hidden>
+        <h2 tabindex="-1">You’re connected</h2>
+        <p class="lead">Add some money, then go back to your AI. Your key is saved, so you can close this page.</p>
+      </div>
+      <div data-show="expired" hidden>
+        <h2 tabindex="-1">Page expired</h2>
+        <p class="lead">Go back to your AI and ask it to log in to ArgoLink again.</p>
+      </div>
+    </div>
+  </section>
+
+  <p class="sr" id="live" role="status"></p>
+</main>
+
+<script nonce="{{nonce}}">
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var stage = $("stage"), form = $("form"), key = $("key"), peek = $("peek"), error = $("error");
+  var parts = document.querySelectorAll("[data-show]");
+  var leftForKeys = false;
+
+  function show(state, opt) {
+    opt = opt || {};
+    var busy = state === "checking", bad = state === "error";
+    stage.dataset.state = state;
+    parts.forEach(function (el) { el.hidden = el.dataset.show.split(" ").indexOf(state) < 0; });
+
+    key.readOnly = busy;
+    form.setAttribute("aria-busy", String(busy));
+    $("submit").setAttribute("aria-disabled", String(busy));
+    $("submit-text").textContent = busy ? "Checking" : "Connect";
+    $("live").textContent = busy ? "Checking your key" : "";
+
+    error.hidden = !bad;
+    $("error-text").textContent = bad ? opt.error : "";
+    key.setAttribute("aria-describedby", bad ? "error promise" : "promise");
+    if (bad) {
+      key.setAttribute("aria-invalid", "true");
+      key.focus();
+      key.select(); /* A new paste replaces the old key. */
+    } else key.removeAttribute("aria-invalid");
+
+    if (/^done|expired/.test(state)) {
+      key.value = "";
+      if (state !== "expired") {
+        $("title").textContent = opt.balance;
+        $("lead").textContent = state === "done" ? "is in your ArgoLink account, ready to use." : "is in your ArgoLink account.";
+        document.title = "Connected to ArgoLink";
+      }
+      stage.querySelector('[data-show="' + state + '"] h2').focus({ preventScroll: true });
+      window.scrollTo(0, 0);
+    }
+  }
+
+  async function check(value) {
+    var response, result;
+    try {
+      response = await fetch(location.pathname, { method: "POST", body: JSON.stringify({ key: value }) });
+      result = await response.json();
+    } catch (e) {
+      show("expired"); /* Nothing answers here any more. */
+      return;
+    }
+    if (!response.ok) { show("error", { error: result.error }); return; }
+    var balance = result.available.toFixed(2);
+    show(balance > 0 ? "done" : "done-empty", { balance: "$" + balance });
+  }
+
+  function reveal(on) {
+    key.type = on ? "text" : "password";
+    peek.textContent = on ? "Hide" : "Show";
+    peek.setAttribute("aria-label", on ? "Hide key" : "Show key");
+  }
+
+  form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    if (stage.dataset.state === "checking") return;
+    var value = key.value.trim();
+    if (!value) { show("error", { error: "Paste your key first." }); return; }
+    reveal(false);
+    show("checking");
+    check(value);
+  });
+  peek.addEventListener("click", function () { reveal(key.type === "password"); });
+  key.addEventListener("input", function () { if (stage.dataset.state === "error") show("form"); });
+
+  /* Pasting anywhere on the page lands in the field. */
+  document.addEventListener("paste", function (e) {
+    var s = stage.dataset.state;
+    if (e.target === key || (s !== "form" && s !== "error")) return;
+    var text = e.clipboardData ? e.clipboardData.getData("text").trim() : "";
+    if (!text) return;
+    e.preventDefault();
+    if (s === "error") show("form");
+    key.value = text;
+    key.focus();
+  });
+  /* Coming back from the keys page, the field is ready. */
+  $("keys").addEventListener("click", function () { leftForKeys = true; });
+  window.addEventListener("focus", function () {
+    if (leftForKeys && stage.dataset.state === "form") { leftForKeys = false; key.focus(); }
+  });
+})();
+</script>
+</body>
+</html>
