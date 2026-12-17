@@ -1,6 +1,6 @@
 {
   "name": "argolink-cli",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Unofficial ArgoLink CLI. Let your AI assistant make images, videos and audio.",
   "type": "module",
   "bin": {
