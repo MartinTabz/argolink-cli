@@ -100,17 +100,25 @@ export async function paid(path: string, body: unknown): Promise<any> {
       await sleep(Math.min(result.retryAfter, 60) * 1000);
       continue;
     }
-    // Long requests may answer 200 first and report the failure in the body.
-    if (error) throw toCliError(result.status, error.code, error.message);
-    if (result.status >= 400 && result.status < 500) throw toCliError(result.status, "", `ArgoLink answered ${result.status}.`);
-    if (result.status >= 500 || !result.json) throw uncertain();
+    // A 4xx answer, or a refusal of the key or the balance, means ArgoLink did not take the job.
+    if (result.status >= 400 && result.status < 500) {
+      throw toCliError(result.status, error?.code ?? "", error?.message ?? `ArgoLink answered ${result.status}.`);
+    }
+    if (error && refused(error.code)) throw toCliError(result.status, error.code, error.message);
+    // Anything else may have been charged: a server error can arrive after the work was done, and
+    // long requests answer 200 first and report a failure in the body later.
+    if (error) throw uncertain(`ArgoLink reported a problem after the request was sent: ${error.message.replace(/\.$/, "")}.`);
+    if (result.status >= 500) throw uncertain(`ArgoLink answered ${result.status} after the request was sent.`);
+    if (!result.json) throw uncertain();
     return result.json;
   }
 }
 
-export const uncertain = () =>
+const refused = (code: string) => code === "INSUFFICIENT_BALANCE" || code === "ACCESS_DENIED" || code.startsWith("API_KEY_");
+
+export const uncertain = (reason = "The connection was lost after the request was sent.") =>
   new CliError(
-    "The connection was lost after the request was sent. It may have finished and been charged.",
+    `${reason} It may have finished and been charged.`,
     EXIT.uncertain,
     "Do not run it again yet. Ask the user to look under Generation Tasks at https://argolink.io/app/dashboard first.",
   );

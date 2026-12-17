@@ -33,7 +33,7 @@ The tool is free. ArgoLink charges your prepaid balance for each result. With th
 
 Two things protect your balance:
 
-- Anything over $1, and any video whose price can't be worked out, is refused until you agree.
+- Anything over $1, and anything whose price can't be worked out in advance, is refused until you agree.
 - You can set a **quota** on your ArgoLink key. Your AI can then never spend more than that.
 
 ## Use it yourself
@@ -84,7 +84,7 @@ To remove everything: run `npm uninstall -g argolink-cli` and delete `~/.argolin
 | Not connected | Run `argolink login` |
 | Not enough balance | Add money in your [ArgoLink wallet](https://argolink.io/app/wallet) |
 | Still working | Normal for videos. Run `argolink wait` |
-| May have been charged | The connection dropped. Check your ArgoLink console before trying again |
+| May have been charged | The connection dropped or ArgoLink failed after taking the job. Check your ArgoLink console before trying again |
 | `argolink: command not found` | Use `npx -y argolink-cli` in place of `argolink` |
 
 Found a bug? [Open an issue](https://github.com/MartinTabz/argolink-cli/issues). Never include your API key.

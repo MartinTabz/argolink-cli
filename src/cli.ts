@@ -40,7 +40,7 @@ const COMMON = `  -o, --output <path>      File or folder to save to (default: .
       --no-wait            Start it and return at once
       --wait <seconds>     How long to wait (default: 90, or until done in a terminal)
       --prompt-file <path> Read the prompt from a file, or - for standard input
-      --param <key=value>  Send any other API field
+      --param <key=value>  Send any other API field (the price is then unknown: add --yes)
       --json               Print the result as JSON`;
 
 const USAGE: Record<Kind, string> = {
@@ -187,14 +187,13 @@ async function create(kind: Kind, values: Values, words: string[]): Promise<numb
     },
     await loadModels(),
   );
-  const price = request.estimate === undefined ? "unknown" : `up to about ${usd(request.estimate)}`;
+  const price = request.estimate === undefined ? "unknown" : `${kind === "audio" ? "about" : "up to about"} ${usd(request.estimate)}`;
   if (values["dry-run"]) {
     print({ ok: true, dry_run: true, model: request.model, estimate_usd: exact(request.estimate), request: request.body }, `Model: ${request.model}\nPrice: ${price}\nNothing was sent.`);
     return 0;
   }
   requireKey();
-  const unknownVideo = kind === "video" && request.estimate === undefined;
-  if (!values.yes && (unknownVideo || (request.estimate ?? 0) > 1)) {
+  if (!values.yes && (request.estimate === undefined || request.estimate > 1)) {
     throw new CliError(`The price is ${price}. Nothing was sent.`, EXIT.money, "Ask the user if that is OK, then run the same command with --yes");
   }
   const job = startJob(request, prompt, values.output);

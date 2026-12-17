@@ -14,9 +14,9 @@ People who are not technical use this through an AI assistant. They should only 
 
 **Every generation is a background job.** Assistants often stop a command after two minutes, but pictures and audio are answered in one long request and have no ID to come back to. A separate process holds that request and writes the result to `~/.argolink/jobs`. Without a terminal, the command returns after 90 seconds and prints the `argolink wait` command.
 
-**Nothing is paid for twice.** The REST API does not deduplicate requests: sending the same picture request again with the same `Idempotency-Key` was charged again (tested). A paid request is therefore repeated only after a rate-limit answer. If the connection is lost, the job ends with exit code 6 instead of trying again.
+**Nothing is paid for twice.** The REST API does not deduplicate requests: sending the same picture request again with the same `Idempotency-Key` was charged again (tested). A paid request is therefore repeated only after a rate-limit answer. If the connection is lost, ArgoLink answers with a server error, or a long request reports a failure after its 200, the job ends with exit code 6 instead of trying again: the work may have been done and charged. Only a 4xx answer, or a refusal of the key or the balance, counts as nothing charged.
 
-**Anything over $1 needs `--yes`.** So does a video whose price cannot be worked out. The real safety net is a quota on the key.
+**Anything over $1 needs `--yes`.** So does anything whose price cannot be worked out: models billed by tokens, videos with references of unknown length, and any request with `--param`, since an extra field may change the price. `--param` cannot set the fields the command builds itself. The real safety net is a quota on the key.
 
 **Options and prices come from ArgoLink's catalog.** `GET /api/catalog/v1/catalog` is public. Most new models work without an update. The exceptions are written by hand: both audio models and `grok-imagine-video-1.5`.
 

@@ -191,14 +191,44 @@ test("errors map to exit codes", async () => {
     [429, { code: "API_KEY_QUOTA_EXHAUSTED", message: "no" }, 4],
     [403, { code: "API_KEY_READ_ONLY", message: "no" }, 3],
     [400, { error: { message: "bad prompt" } }, 2],
-    [503, { error: { message: "busy" } }, 1],
-    [200, { error: { message: "failed late" } }, 1],
+    [200, { error: { code: "INSUFFICIENT_BALANCE", message: "no" } }, 4],
+    // A server error, or a failure reported after a 200, may come after the job was charged.
+    [503, { error: { message: "busy" } }, 6],
+    [502, { code: "UPSTREAM", message: "bad gateway" }, 6],
+    [200, { error: { message: "failed late" } }, 6],
   ];
   for (const [status, body, expected] of cases) {
     handler = ({ send }) => send(status, body);
     assert.equal((await run(["image", "x"])).code, expected, JSON.stringify(body));
   }
   assert.equal(posts.length, cases.length);
+  handler = ({ send }) => send(200, { error: { message: "failed late" } });
+  const { err } = await run(["image", "x"]);
+  assert.match(err, /failed late\. It may have finished and been charged/);
+  assert.doesNotMatch(err, /nothing was charged/);
+});
+
+test("an unknown price needs --yes, for every kind", async () => {
+  const cases = [
+    // Billed by tokens, so the price cannot be worked out. --format picks such a model by itself.
+    [["image", "x", "--model", "gpt-image-2.6-sunburst-token"], 4],
+    [["image", "x", "--format", "svg"], 4],
+    // Extra fields may change the price.
+    [["image", "x", "--param", "seed=1"], 4],
+    [["audio", "hi", "--param", "seed=1"], 4],
+    // Fields the command builds itself cannot be sent around the price check.
+    [["video", "x", "--param", 'reference_videos=[{"url":"https://a.b/c.mp4"}]'], 2],
+    [["audio", "hi", "--param", 'content=[{"type":"text","text":"a much longer text"}]'], 2],
+    [["image", "x", "--param", "aspect_ratio=16:9"], 2],
+  ];
+  for (const [args, expected] of cases) assert.equal((await run(args)).code, expected, args.join(" "));
+  assert.equal(posts.length, 0);
+  const priced = await run(["image", "x", "--param", "seed=1", "--dry-run", "--json"]);
+  assert.equal(JSON.parse(priced.out).estimate_usd, null);
+  assert.equal((await run(["image", "x", "--param", "seed=1", "--yes"])).code, 0);
+  assert.equal(posts[0].body.seed, 1);
+  assert.equal((await run(["image", "x", "--format", "svg", "--yes"])).code, 0);
+  assert.equal(posts[1].body.model, "gpt-image-2.6-sunburst-token");
 });
 
 test("wrong options and expensive jobs never reach the API", async () => {

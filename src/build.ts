@@ -74,9 +74,21 @@ export function build(input: Input, models: Model[]): Request {
     model = findModel(models, IMAGE_WITH_FORMATS, "image");
   }
   const request = { image: buildImage, video: buildVideo, audio: buildAudio }[input.kind](input, model);
+  const extra = Object.keys(input.params);
+  const managed = extra.find((key) => key in request.body || MANAGED.includes(key));
+  if (managed) throw fail(`--param ${managed} is set by the command itself.`, `See: argolink ${input.kind} --help`);
   Object.assign(request.body, input.params);
+  // Any other field may change what the job costs, so the estimate no longer holds.
+  if (extra.length) request.estimate = undefined;
   return request;
 }
+
+/** Fields the command builds from its own options. Through --param they would skip the price check. */
+const MANAGED = [
+  "model", "prompt", "n", "size", "aspect_ratio", "resolution", "quality", "output_format", "response_format", "images",
+  "duration", "generate_audio", "image", "start_image", "last_frame", "end_image", "reference_images", "reference_videos",
+  "reference_audios", "omni_reference_task_type", "text_prompt", "references", "audio_config", "content", "include",
+];
 
 function buildImage(input: Input, model: Model): Request {
   const spec = model.image;
@@ -226,7 +238,8 @@ function buildAudio(input: Input, model: Model): Request {
   const voices = input.audios.map((path) => reference(path, "audio", old ? "base64" : "inline"));
   const config: Record<string, unknown> = { speech_rate: input.speed, pitch_rate: input.pitch };
 
-  // Roughly 12 characters a second when read aloud, with room for pauses and music.
+  // About 12 characters a second when read aloud; 8 leaves room for pauses. Music and sound effects
+  // are as long as the prompt asks, but at this rate only minutes of audio would reach $1.
   const seconds = Math.max(10, Math.ceil(input.prompt.length / 8));
   const estimate = (model.pricing.effective.generation_per_unit ?? 0) * seconds || undefined;
 

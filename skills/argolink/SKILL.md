@@ -35,7 +35,7 @@ If the user wants a model to be used every time, run `argolink default <model>`.
 |---|---|
 | Any picture, edits, the same person or product across pictures | default |
 | Long text in a picture, posters, `--quality` control | `--model gpt-image-2.6-sunburst` |
-| SVG logo or animated GIF | `--format svg` or `--format gif` |
+| SVG logo or animated GIF | `--format svg` or `--format gif` (billed by tokens, so the price is unknown: ask the user first) |
 | Any first video | default (about $0.02 a second) |
 | Best video quality, more complex scenes | `--model seedance-2.5` (about $0.20 a second at 720p) |
 | Continue an existing video | `--extend clip.mp4 --model wan-3` |
