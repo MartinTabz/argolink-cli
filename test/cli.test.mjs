@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -177,6 +177,36 @@ test("a killed worker: unfinished payment is uncertain, a running video continue
   assert.equal(posts.length, 2);
 });
 
+test("after a restart, a running video is picked up even if its process number was reused", async () => {
+  // The worker's old process number now belongs to another program (this test runner).
+  mkdirSync(join(home, "jobs"), { recursive: true });
+  const job = {
+    id: "video-0a1b2c3d", status: "running", created: new Date().toISOString(), pid: process.pid, remote_id: "r1",
+    request: { kind: "video", model: "gemini-omni-1.2-flash", endpoint: "/v1/videos", body: { duration: 5 } },
+    folder: dir, name: "after-restart", files: [],
+  };
+  writeFileSync(join(home, "jobs", `${job.id}.json`), JSON.stringify(job));
+  const old = new Date(Date.now() - 3600_000);
+  writeFileSync(join(home, "jobs", `${job.id}.alive`), "");
+  utimesSync(join(home, "jobs", `${job.id}.alive`), old, old);
+  handler = ({ send }) => send(200, { status: "done", video: { url: `${base}/files/v.mp4` } });
+  const { code, out } = await run(["wait", job.id, "--wait", "30", "--json"]);
+  assert.equal(code, 0, out);
+  assert.match(JSON.parse(out).files[0], /after-restart\.mp4$/);
+  assert.equal(posts.length, 0);
+});
+
+test("a live worker with a fresh heartbeat is left alone", async () => {
+  handler = ({ path, send }) => (path === "/v1/videos" ? send(200, { request_id: "r1" }) : send(200, { status: "pending" }));
+  const started = JSON.parse((await run(["video", "x", "--wait", "1", "--json"])).out);
+  const file = join(home, "jobs", `${started.job}.json`);
+  const pid = JSON.parse(readFileSync(file)).pid;
+  // Waiting longer than the stale limit must not start a second worker.
+  assert.equal((await run(["wait", started.job, "--wait", "12"])).code, 5);
+  assert.equal(JSON.parse(readFileSync(file)).pid, pid);
+  process.kill(pid, "SIGKILL");
+});
+
 test("paid requests are not repeated after a lost connection or gateway error", async () => {
   handler = ({ res }) => res.destroy();
   assert.equal((await run(["image", "x"])).code, 6);
@@ -285,6 +315,10 @@ test("every model in the catalog builds a request", async () => {
 test("login page: checks the request, saves the key privately and never shows it", async () => {
   const env = { ARGOLINK_API_KEY: "" };
   assert.equal((await run(["image", "x"], env)).code, 3);
+  // Left over from a restart: its process number now belongs to another program.
+  mkdirSync(home, { recursive: true });
+  const stale = "http://127.0.0.1:9/left-over";
+  writeFileSync(join(home, "login.json"), JSON.stringify({ url: stale, pid: process.pid, opened: Date.now() - 3600_000 }));
   const child = start(["login"], env);
   let text = "";
   child.stdout.on("data", (d) => (text += d));
@@ -292,6 +326,7 @@ test("login page: checks the request, saves the key privately and never shows it
   const closed = new Promise((resolve) => child.on("close", resolve));
   while (!/http:\/\/\S+/.test(text)) await sleep(20);
   const url = text.match(/http:\/\/\S+/)[0];
+  assert.notEqual(url, stale);
   const origin = new URL(url).origin;
   const post = (key, from = origin) => fetch(url, { method: "POST", headers: { origin: from }, body: JSON.stringify({ key }) });
   const page = await fetch(url);

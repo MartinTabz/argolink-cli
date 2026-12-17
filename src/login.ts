@@ -24,7 +24,9 @@ interface State {
 /** Opens the page and waits. Returns false if the user has not finished yet; the page stays open. */
 export async function login(seconds: number, say: (text: string) => void): Promise<boolean> {
   let state = readJson<State>(stateFile());
-  if (!state || !isAlive(state.pid)) {
+  // The page closes itself after LIFETIME, so an older state file is left over (after a restart,
+  // its process number may belong to another program).
+  if (!state || !isAlive(state.pid) || Date.now() - state.opened > LIFETIME) {
     rmSync(stateFile(), { force: true });
     mkdirSync(home(), { recursive: true, mode: 0o700 });
     const cli = fileURLToPath(new URL("./cli.js", import.meta.url));

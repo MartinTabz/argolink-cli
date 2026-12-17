@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { closeSync, createWriteStream, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { closeSync, createWriteStream, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -35,6 +35,36 @@ export interface Job {
 
 const folder = () => join(home(), "jobs");
 const fileOf = (id: string) => join(folder(), `${id}.json`);
+
+/**
+ * A process number alone does not prove the worker is alive: after a restart it may belong to
+ * another program. So the worker also touches a heartbeat file every two seconds.
+ */
+const heartbeatOf = (id: string) => join(folder(), `${id}.alive`);
+const BEAT = 2000;
+const STALE = 10_000;
+const lastBeat = (id: string) => statSync(heartbeatOf(id), { throwIfNoEntry: false })?.mtimeMs ?? 0;
+const beating = (id: string) => Date.now() - lastBeat(id) < STALE;
+
+function startHeartbeat(id: string): void {
+  const file = heartbeatOf(id);
+  const beat = () => {
+    try {
+      const now = new Date();
+      utimesSync(file, now, now);
+    } catch {
+      writeFileSync(file, "");
+    }
+  };
+  beat();
+  setInterval(() => {
+    try {
+      beat();
+    } catch {
+      // A missed beat only makes the worker look slower.
+    }
+  }, BEAT).unref();
+}
 const save = (job: Job) => writePrivate(fileOf(job.id), job);
 export const isFinished = (job: Job) => job.status === "done" || job.status === "failed" || job.status === "uncertain";
 
@@ -97,13 +127,29 @@ export async function follow(id: string, seconds: number, onChange?: (job: Job) 
   const deadline = Date.now() + seconds * 1000;
   let launched = Date.now();
   let seen = "";
+  let stale: { beat: number; since: number } | undefined;
   for (;;) {
     const job = getJob(id);
     if (isFinished(job)) return job;
     const state = `${job.status} ${job.progress ?? ""}`;
     if (state !== seen) onChange?.(job);
     seen = state;
-    const dead = job.pid ? !isAlive(job.pid) : Date.now() - Math.max(launched, Date.parse(job.created)) > 10_000;
+    let dead: boolean;
+    if (!job.pid) {
+      dead = Date.now() - Math.max(launched, Date.parse(job.created)) > 10_000;
+    } else if (!isAlive(job.pid)) {
+      dead = true;
+    } else if (!beating(id)) {
+      // Its process number is in use, but the heartbeat stopped. Right after the computer wakes
+      // from sleep a live worker beats again within two seconds, so watch the beat for a while
+      // before giving up on it.
+      const beat = lastBeat(id);
+      if (stale?.beat !== beat) stale = { beat, since: Date.now() };
+      dead = Date.now() - stale.since > 3 * BEAT;
+    } else {
+      stale = undefined;
+      dead = false;
+    }
     if (dead && Date.now() - launched > 2000) {
       const latest = getJob(id);
       if (isFinished(latest)) return latest;
@@ -125,13 +171,15 @@ function finish(job: Job, error?: unknown): Job {
     job.status = "done";
   }
   save(job);
+  rmSync(heartbeatOf(job.id), { force: true });
   return job;
 }
 
 /** The background process. */
 export async function work(id: string): Promise<void> {
   const job = getJob(id);
-  if (isFinished(job) || (job.pid && job.pid !== process.pid && isAlive(job.pid))) return;
+  if (isFinished(job) || (job.pid && job.pid !== process.pid && isAlive(job.pid) && beating(id))) return;
+  startHeartbeat(id);
   job.pid = process.pid;
   save(job);
   try {
