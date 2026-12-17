@@ -28,7 +28,12 @@ export function sniff(head: Buffer): { mime: string; ext: string } | undefined {
   if (ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP") return { mime: "image/webp", ext: "webp" };
   if (ascii(0, 4) === "RIFF" && ascii(8, 12) === "WAVE") return { mime: "audio/wav", ext: "wav" };
   if (ascii(4, 8) === "ftyp") {
-    return ascii(8, 10) === "qt" ? { mime: "video/quicktime", ext: "mov" } : { mime: "video/mp4", ext: "mp4" };
+    // The same container holds iPhone photos (HEIC), AVIF pictures and M4A audio. Its brand tells them apart.
+    const brand = ascii(8, 12);
+    if (/^(heic|heix|hevc|heim|heis|mif1|msf1)$/.test(brand)) return { mime: "image/heic", ext: "heic" };
+    if (/^avi[fs]$/.test(brand)) return { mime: "image/avif", ext: "avif" };
+    if (/^M4[AB] $/.test(brand)) return { mime: "audio/mp4", ext: "m4a" };
+    return brand.startsWith("qt") ? { mime: "video/quicktime", ext: "mov" } : { mime: "video/mp4", ext: "mp4" };
   }
   if (ascii(0, 3) === "ID3" || (head[0] === 0xff && (head[1]! & 0xe6) === 0xe2)) return { mime: "audio/mpeg", ext: "mp3" };
   if (ascii(0, 4) === "OggS") return { mime: "audio/ogg", ext: "ogg" };

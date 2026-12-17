@@ -128,11 +128,16 @@ export const getBalance = (key = requireKey()): Promise<Balance> => free("GET", 
 export const createUpload = (key: string, model: string, type: string, mime: string, size: number) =>
   free("POST", "/v1/media/uploads", { key, body: { model, type, content_type: mime, size_bytes: size } });
 
-/** Checks a key without spending anything. Read-only keys can read the balance but not ask for an upload. */
-export async function verifyKey(key: string): Promise<Balance> {
+/**
+ * Checks a key without spending anything. Read-only keys can read the balance but not ask for an
+ * upload. The upload is asked for with `model`, the default video model, which takes uploads for its
+ * first frame: if it ever stops existing, the answer says nothing about the key, so other errors are
+ * let through and a read-only key shows up at its first job instead.
+ */
+export async function verifyKey(key: string, model: string): Promise<Balance> {
   const balance = await getBalance(key);
   try {
-    await createUpload(key, "wan-3", "image", "image/png", 1);
+    await createUpload(key, model, "image", "image/png", 1);
   } catch (error) {
     if (error instanceof CliError && error.exit === EXIT.login) {
       throw new CliError("This key is read-only. Create a standard key instead.", EXIT.login);

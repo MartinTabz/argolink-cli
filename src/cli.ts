@@ -5,10 +5,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, type ParseArgsConfig } from "node:util";
 import { getBalance, verifyKey } from "./api.js";
-import { build, currentDefaults, resetDefaults, setDefault } from "./build.js";
+import { build, currentDefaults, DEFAULTS, resetDefaults, setDefault } from "./build.js";
 import { findModel, loadModels, priceText, type Kind } from "./catalog.js";
 import { CliError, deleteKey, EXIT, findKey, KEYS_URL, requireKey, saveKey, WALLET_URL } from "./config.js";
-import { follow, getJob, isFinished, listJobs, startJob, work, type Job } from "./jobs.js";
+import { follow, getJob, isFinished, listJobs, retrySave, startJob, work, type Job } from "./jobs.js";
 import { login, serveLogin } from "./login.js";
 
 const HELP = `argolink - make images, videos and audio with ArgoLink (unofficial)
@@ -118,10 +118,12 @@ const exact = (amount?: number) => (amount === undefined ? null : Number(amount.
 
 type Values = Record<string, any>;
 
-function number(values: Values, name: string, min: number, max: number): number | undefined {
+function number(values: Values, name: string, min: number, max: number, whole = false): number | undefined {
   if (values[name] === undefined) return undefined;
   const value = Number(values[name]);
-  if (!Number.isFinite(value) || value < min || value > max) throw new CliError(`--${name} must be a number from ${min} to ${max}.`, EXIT.input);
+  if (!Number.isFinite(value) || value < min || value > max || (whole && !Number.isInteger(value))) {
+    throw new CliError(`--${name} must be a ${whole ? "whole " : ""}number from ${min} to ${max}.`, EXIT.input);
+  }
   return value;
 }
 
@@ -170,7 +172,7 @@ async function create(kind: Kind, values: Values, words: string[]): Promise<numb
       resolution: values.resolution,
       quality: values.quality,
       format: values.format,
-      count: number(values, "count", 1, 100),
+      count: number(values, "count", 1, 100, true),
       duration: number(values, "duration", 1, 600),
       start: values.start,
       end: values.end,
@@ -213,7 +215,8 @@ function report(job: Job): number {
     model: job.request.model,
     files: job.files,
     cost_usd: exact(job.cost),
-    ...(job.urls ? { links: job.urls } : {}),
+    // A picture that came as data instead of a link has no link worth printing.
+    ...(job.urls?.some((url) => !url.startsWith("data:")) ? { links: job.urls.filter((url) => !url.startsWith("data:")) } : {}),
     ...(job.error ? { error: job.error.message, next: job.error.next } : {}),
   };
   if (job.status === "done") {
@@ -285,7 +288,7 @@ async function connect(values: Values): Promise<number> {
   if (values.stdin) {
     const key = readInput("-");
     if (!key) throw new CliError("No key on standard input.", EXIT.input);
-    await verifyKey(key);
+    await verifyKey(key, DEFAULTS.video);
     saveKey(key);
   } else if (!(await login(process.stdout.isTTY ? 900 : 90, note))) {
     print({ ok: false, status: "waiting" }, "Still waiting for the key. The page stays open.\nWhen the user has pasted it, run: argolink balance");
@@ -345,7 +348,7 @@ async function main(argv: string[]): Promise<number> {
       return create(command, values, words);
     case "wait":
       if (words.length > 1) throw new CliError("Wait for one job at a time.", EXIT.input);
-      return report(await follow(getJob(words[0]).id, patience(values), progress));
+      return report(await follow(retrySave(getJob(words[0])).id, patience(values), progress));
     case "jobs": {
       const jobs = listJobs().slice(0, 20);
       const rows = jobs.map((job) => `${job.id}  ${(isFinished(job) ? job.status : "running").padEnd(9)}  ${job.request.model}  ${job.files.join(", ") || job.error?.message || ""}`);
@@ -360,10 +363,13 @@ async function main(argv: string[]): Promise<number> {
       return balance();
     case "login":
       return connect(values);
-    case "logout":
+    case "logout": {
       deleteKey();
-      print({ ok: true }, `The key was removed from this computer. To cancel it completely, delete it at ${KEYS_URL}`);
+      const env = process.env.ARGOLINK_API_KEY?.trim();
+      const still = env ? "\nARGOLINK_API_KEY is still set, so that key is still used. Remove it from your shell settings too." : "";
+      print({ ok: true, env_key_still_set: !!env }, `The saved key was removed from this computer. To cancel it completely, delete it at ${KEYS_URL}${still}`);
       return 0;
+    }
     case "setup":
       return setup();
     default:

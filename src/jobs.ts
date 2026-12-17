@@ -32,8 +32,14 @@ export interface Job {
   urls?: string[];
   files: string[];
   cost?: number;
-  error?: { message: string; exit: number; next?: string };
+  /** The path a file is being moved to, so a restarted worker knows whether it got there. */
+  placing?: string;
+  /** retry: saving failed after the job was made and paid for, so `wait` may try saving again. */
+  error?: { message: string; exit: number; next?: string; retry?: boolean };
 }
+
+/** The result was made and paid for, but could not be saved. */
+class SaveError extends CliError {}
 
 const folder = () => join(home(), "jobs");
 const fileOf = (id: string) => join(folder(), `${id}.json`);
@@ -187,12 +193,22 @@ function finish(job: Job, error?: unknown): Job {
   if (error) {
     const known = error instanceof CliError ? error : new CliError(String((error as Error)?.message ?? error));
     job.status = known.exit === EXIT.uncertain ? "uncertain" : "failed";
-    job.error = { message: known.message, exit: known.exit, next: known.next };
+    job.error = { message: known.message, exit: known.exit, next: known.next, ...(error instanceof SaveError ? { retry: true } : {}) };
   } else {
     job.status = "done";
   }
   save(job);
   endTurns(job.id);
+  return job;
+}
+
+/** Lets `argolink wait` try again to save a result that was made but could not be saved. */
+export function retrySave(job: Job): Job {
+  if (job.status !== "failed" || !job.error?.retry) return job;
+  job.status = "downloading";
+  job.error = undefined;
+  save(job);
+  launch(job.id);
   return job;
 }
 
@@ -236,13 +252,16 @@ async function submit(job: Job): Promise<void> {
     job.remote_id = answer.request_id;
     job.status = "running";
   } else {
-    job.urls = request.kind === "image" ? answer.data?.map((item: any) => item.url) : audioUrls(answer);
+    job.urls = request.kind === "image" ? answer.data?.map(imageUrl) : audioUrls(answer);
     if (!job.urls?.length || job.urls.some((url) => typeof url !== "string")) throw uncertain();
     job.cost = request.kind === "image" ? imageCost(job) : await perSecond(job, audioSeconds(answer));
     job.status = "downloading";
   }
   save(job);
 }
+
+/** Pictures come as links, but some models answer with the picture itself, which must not be lost. */
+const imageUrl = (item: any) => item?.url ?? (typeof item?.b64_json === "string" ? `data:image/png;base64,${item.b64_json}` : undefined);
 
 const audioUrls = (answer: any): string[] =>
   answer.content ? [...(answer.content.audios ?? []), ...(answer.content.subtitles ?? [])].map((item: any) => item.url) : [answer.url];
@@ -317,6 +336,14 @@ const stillRemote = (job: Job, reason: string) =>
   new CliError(`${reason} The video ${job.remote_id} may still finish.`, EXIT.uncertain, "Do not start it again. Ask the user to look at https://argolink.io/app/dashboard");
 
 async function download(job: Job): Promise<void> {
+  if (job.placing) {
+    // The worker before stopped while moving a file into place. The move is atomic, and the name was
+    // reserved with an empty file, so a file with content got there.
+    if (statSync(job.placing, { throwIfNoEntry: false })?.size) job.files.push(job.placing);
+    else rmSync(job.placing, { force: true });
+    job.placing = undefined;
+    save(job);
+  }
   const media = job.urls!.filter((url) => !/\.(srt|jsonl)(\?|$)/.test(url));
   for (let index = job.files.length; index < job.urls!.length; index++) {
     const url = job.urls![index]!;
@@ -324,11 +351,21 @@ async function download(job: Job): Promise<void> {
     try {
       await fetchFile(url, tmp);
       const name = media.length > 1 && media.includes(url) ? numbered(job.name, index + 1) : job.name;
-      job.files.push(place(tmp, job.folder, name, url));
+      const path = place(tmp, job.folder, name, url, (reserved) => {
+        job.placing = reserved;
+        save(job);
+      });
+      job.files.push(path);
+      job.placing = undefined;
       save(job);
     } catch {
       rmSync(tmp, { force: true });
-      throw new CliError(`It was made, but could not be saved. Download it from: ${url}`, EXIT.failed, "Do not generate it again. Download the link with curl.");
+      const link = url.startsWith("data:") ? "" : ` You can also download it from: ${url}`;
+      throw new SaveError(
+        `It was made and paid for, but could not be saved in ${job.folder}.${link}`,
+        EXIT.failed,
+        `Do not generate it again. Fix the folder (space, permissions), then run: argolink wait ${job.id}`,
+      );
     }
   }
 }
@@ -348,7 +385,8 @@ async function fetchFile(url: string, path: string): Promise<void> {
       await pipeline(Readable.fromWeb(response.body as any), createWriteStream(path));
       return;
     } catch (error) {
-      if (attempt === 5) throw error;
+      // Errors from this computer's disk (they name a system call) do not go away by waiting.
+      if (attempt === 5 || (error as NodeJS.ErrnoException).syscall) throw error;
       await sleep(attempt * 2000);
     }
   }
@@ -358,8 +396,9 @@ const EXTENSIONS = ["jpg", "jpeg", "png", "webp", "gif", "svg", "mp4", "mov", "m
 const knownExt = (name: string) => EXTENSIONS.find((ext) => extname(name).toLowerCase() === `.${ext}`);
 
 /** Gives the file its true extension and a free name. Never overwrites anything. */
-function place(tmp: string, dir: string, name: string, url: string): string {
-  const real = sniff(readHead(tmp))?.ext ?? (extname(new URL(url).pathname).slice(1).toLowerCase() || "bin");
+function place(tmp: string, dir: string, name: string, url: string, reserved: (path: string) => void): string {
+  const fromLink = url.startsWith("data:") ? "" : extname(new URL(url).pathname).slice(1).toLowerCase();
+  const real = sniff(readHead(tmp))?.ext ?? (fromLink || "bin");
   const asked = knownExt(name);
   const stem = asked ? name.slice(0, -asked.length - 1) : name;
   const ext = asked && asked.replace("jpeg", "jpg") === real ? extname(name).slice(1) : real;
@@ -371,6 +410,7 @@ function place(tmp: string, dir: string, name: string, url: string): string {
       if ((error as NodeJS.ErrnoException).code === "EEXIST") continue;
       throw error;
     }
+    reserved(path);
     renameSync(tmp, path);
     return path;
   }

@@ -5,6 +5,7 @@ import { createServer, type IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { verifyKey } from "./api.js";
+import { DEFAULTS } from "./build.js";
 import { CliError, credentialsFile, home, isAlive, KEYS_URL, readJson, saveKey, sleep, WALLET_URL, writePrivate } from "./config.js";
 
 /**
@@ -97,7 +98,7 @@ export function serveLogin(): void {
     try {
       const key = String(JSON.parse(await readBody(request)).key ?? "").trim();
       if (!/^[\x21-\x7e]{8,512}$/.test(key)) throw new CliError("That does not look like an API key. Copy the whole key and try again.");
-      const balance = await verifyKey(key);
+      const balance = await verifyKey(key, DEFAULTS.video);
       saveKey(key);
       reply(200, "application/json", JSON.stringify({ available: balance.available }));
       setTimeout(stop, 1500);

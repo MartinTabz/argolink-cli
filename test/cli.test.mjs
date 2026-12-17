@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -250,6 +250,58 @@ test("a worker that froze, as in sleep, leaves the job to the one that replaced 
   assert.deepEqual(readdirSync(join(dir, "argolink-output")), ["frozen.mp4"]);
 });
 
+test("a picture that comes as data instead of a link is saved", async () => {
+  handler = ({ send }) => send(200, { data: [{ b64_json: JPG.toString("base64") }] });
+  const { code, out } = await run(["image", "x", "-o", "pic.png", "--json"]);
+  assert.equal(code, 0, out);
+  const data = JSON.parse(out);
+  assert.match(data.files[0], /pic\.jpg$/);
+  assert.deepEqual(readFileSync(data.files[0]), JPG);
+  assert.equal(data.links, undefined);
+});
+
+test("a result that could not be saved is saved later by wait, without paying again", { skip: process.platform === "win32" && "folder permissions" }, async () => {
+  const out = join(dir, "out");
+  mkdirSync(out);
+  // The folder stops taking files after the job was paid for.
+  handler = ({ send }) => {
+    chmodSync(out, 0o500);
+    send(200, { data: [{ url: `${base}/files/a.jpg` }] });
+  };
+  const first = await run(["image", "x", "-o", "out/"]);
+  chmodSync(out, 0o700);
+  assert.equal(first.code, 1, first.err);
+  assert.match(first.err, /made and paid for, but could not be saved/);
+  const id = first.err.match(/argolink wait (\S+)/)[1];
+  const second = await run(["wait", id, "--json"]);
+  assert.equal(second.code, 0, second.out);
+  assert.equal(JSON.parse(second.out).files.length, 1);
+  assert.equal(readdirSync(out).filter((name) => !name.startsWith(".")).length, 1);
+  assert.equal(posts.length, 1);
+});
+
+test("a worker that stopped while moving a file into place does not save it twice", async () => {
+  mkdirSync(join(home, "jobs"), { recursive: true });
+  const placed = join(dir, "moved.jpg");
+  writeFileSync(placed, JPG);
+  const id = "image-0a1b2c3e";
+  writeFileSync(join(home, "jobs", `${id}.json`), JSON.stringify({
+    id, status: "downloading", created: new Date().toISOString(), folder: dir, name: "moved", files: [], placing: placed,
+    urls: [`${base}/files/a.jpg`], request: { kind: "image", model: "nano-banana-3", endpoint: "/v1/images/generations", body: {} },
+  }));
+  const { code, out } = await run(["wait", id, "--json"]);
+  assert.equal(code, 0, out);
+  assert.deepEqual(JSON.parse(out).files, [placed]);
+  assert.ok(!existsSync(join(dir, "moved-v2.jpg")));
+});
+
+test("logout says when ARGOLINK_API_KEY is still in use", async () => {
+  const { code, out } = await run(["logout"]);
+  assert.equal(code, 0);
+  assert.match(out, /ARGOLINK_API_KEY is still set/);
+  assert.doesNotMatch((await run(["logout"], { ARGOLINK_API_KEY: "" })).out, /still set/);
+});
+
 test("paid requests are not repeated after a lost connection or gateway error", async () => {
   handler = ({ res }) => res.destroy();
   assert.equal((await run(["image", "x"])).code, 6);
@@ -306,7 +358,13 @@ test("an unknown price needs --yes, for every kind", async () => {
 
 test("wrong options and expensive jobs never reach the API", async () => {
   writeFileSync(join(dir, "note.jpg"), "just text");
+  // Same container as MP4, but an iPhone photo and an audio file.
+  writeFileSync(join(dir, "photo.heic"), Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypheic0000mif1heic")]));
+  writeFileSync(join(dir, "voice.m4a"), Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypM4A 0000M4A isom")]));
   const cases = [
+    [["image", "x", "-n", "1.5"], 2],
+    [["image", "x", "--image", "photo.heic"], 2],
+    [["video", "x", "--video", "voice.m4a"], 2],
     [["image"], 2],
     [["image", "x", "--ratio", "16:10"], 2],
     [["image", "x", "--model", "seedance-2.5"], 2],
